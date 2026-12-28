@@ -1,0 +1,64 @@
+# SPGP for Android
+
+Native offline debug build for Android 8.0 and later. Use synthetic inputs.
+The generator preserves the legacy MD5-based behavior of [dark](../spgp-dark.js)
+and [light](../spgp-white.js). The app requests no permissions.
+
+## Build and test
+
+Use a checkout of reallaborious/sgp2025 with the android directory alongside
+the two bookmarklets. On Linux x86-64 install Bash, curl, zip, unzip, sha256sum,
+JDK 21 with keytool, Node.js 22 or 24 and the Android SDK command-line tools.
+Set ANDROID_HOME to the SDK directory and put sdkmanager on PATH. With SDK
+licenses accepted, run these commands from the repository root.
+
+```bash
+sdkmanager 'platforms;android-26' 'platforms;android-35' 'build-tools;35.0.0'
+bash android/test.sh
+bash android/startup.sh
+bash android/build.sh
+```
+
+The first and third commands download missing SDK and test dependencies.
+The test runner checks SHA-256 hashes before using each dependency. No
+test dependencies are packaged in the APK.
+
+- The compatibility test compares both scripts to Java over 10 synthetic
+  fixtures, 21 lengths, both trimming choices and both symbol modes. This
+  includes Unicode, whitespace, URLs, prefill and all eight symbols. It also
+  checks history filtering, ordering and removal.
+- The Robolectric tests cover launching the activity and sharing a URL on
+  APIs 26, 28 and 35. They exercise live typing and focus, slider changes,
+  trimming, reveal, hide, copy, symbols, theme switching, history and clearing on stop.
+- To prevent the Android 9 launch regression, the activity and generator
+  compile against API 26. A separate guarded helper uses newer content
+  capture APIs. The build script signs android/build/SPGP.apk with a
+  one-use debug key, removes that key and prints verification and SHA-256.
+  Rebuilds have different signatures and checksums.
+
+## Device checks
+
+Uninstall a previous build if its signing key differs. This deletes its
+local domain history and theme preference. Open the APK on a test device.
+Launch SPGP in airplane mode. Try a synthetic master and www.example.test.
+The result appears as soon as both fields contain text. It changes with
+each edit to the master, domain, optional secret, length or either checkbox.
+Reveal keeps the output visible as you type. Clearing either required field
+removes the result and restores masking. Only Copy writes to the clipboard
+and remembers the domain, so typing does not save partial entries.
+Compare with the same manual input in either bookmarklet. The defaults
+are length 10, trimming on and symbols off. Check lengths 4 and 24 and a
+Unicode secret. Reveal, hide and copy to a disposable local text field.
+Clear the system clipboard afterward.
+
+Share a single HTTP(S) URL to prefill from its hostname. Sharing
+https://www.example.test/path yields example.test. Manual input keeps
+the leading www. until trimming is applied. Trimming keeps only the last
+two labels, even for a.example.co.uk, which becomes co.uk.
+
+Search History by substring, select an entry and use Remove. Switch themes
+and reopen the app. Sensitive fields clear when the activity stops. The app
+stores only theme and domain history. Entries containing @, /, ?, # or a
+colon are omitted from history to avoid saving credentials or tokens.
+Copy sends the result to the system clipboard with a sensitive flag.
+Keyboard and clipboard retention depend on the device.

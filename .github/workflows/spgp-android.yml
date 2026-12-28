@@ -1,0 +1,36 @@
+name: SPGP Android debug
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'spgp-dark.js'
+      - 'spgp-white.js'
+      - '.github/workflows/spgp-android.yml'
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: bash android/test.sh
+      - run: sdkmanager 'platforms;android-26' 'platforms;android-35' 'build-tools;35.0.0'
+      - run: bash android/startup.sh
+      - run: bash android/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPGP
+          path: android/build/SPGP.apk
+          if-no-files-found: error
+          retention-days: 14
