@@ -10,7 +10,8 @@ while read -r checksum url; do
     name=${url##*/}
     dest="$jars/$name"
     if [[ ! -f "$dest" ]]; then
-        curl -fsSL --retry 2 "$url" -o "$work/download"
+        echo "Fetching $name"
+        curl -fsSL --connect-timeout 15 --speed-limit 1024 --speed-time 30 --max-time 180 --retry 2 "$url" -o "$work/download"
         mv "$work/download" "$dest"
     fi
     printf '%s  %s\n' "$checksum" "$dest" | sha256sum -c --status
