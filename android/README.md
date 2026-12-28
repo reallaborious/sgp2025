@@ -36,6 +36,26 @@ test dependencies are packaged in the APK.
   one-use debug key, removes that key and prints verification and SHA-256.
   Rebuilds have different signatures and checksums.
 
+## Continuous integration and APK downloads
+
+Open [Android builds](https://github.com/reallaborious/sgp2025/actions/workflows/spgp-android.yml).
+Choose **SPGP main** or **SPGP PR** followed by the PR number. Check the
+commit and download **SPGP.apk** from the successful run while signed in.
+This is a debug build. The run summary contains the APK's SHA-256.
+
+Pushes to main and PR openings, updates and reopens run compatibility,
+activity and package checks before uploading the APK. A manual run on main
+can refresh its build. The Android workflow keeps one successful APK for main
+and one per open PR. Failed tests leave the previous download available.
+New builds supersede older ones by run number, even if runs finish out of
+order. Closing or merging a PR removes its APK. GitHub retains the run logs.
+The remaining artifacts expire after 90 days or the repository's lower limit.
+
+The build runs without write access. Cleanup reads run and PR metadata
+and deletes only matching Android artifacts. Fork cleanup and the PR close
+handler require the retention workflow on the default branch. Neither
+checks out PR code nor downloads artifacts. No release is published.
+
 ## Device checks
 
 Uninstall a previous build if its signing key differs. This deletes its
