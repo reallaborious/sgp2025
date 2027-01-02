@@ -1,0 +1,69 @@
+name: SPGP Android debug
+run-name: ${{ github.event_name == 'pull_request' && format('SPGP PR {0}', github.event.number) || 'SPGP main' }}
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  debug:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare generator with both bookmarklets
+        run: bash android/test.sh
+      - name: Install SDK platforms and build tools
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          fi
+          "$manager" 'platforms;android-26' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Exercise Android 8, 9 and 15
+        run: bash android/startup.sh
+      - name: Build and verify debug signature
+        run: bash android/build.sh
+      - name: Verify package, permissions, alignment and Android 9 signature
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=android/build/SPGP.apk
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/apksigner" verify --min-sdk-version 28 --max-sdk-version 28 "$apk"
+          permissions=$("$tools/aapt" dump permissions "$apk")
+          test "$permissions" = "package: app.spgp"
+          sha256sum "$apk" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload SPGP.apk
+        uses: actions/upload-artifact@v7
+        with:
+          path: android/build/SPGP.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+
+  # A fork has a read-only token. Its cleanup runs separately on the default branch.
+  retain:
+    needs: debug
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      actions: write
+      pull-requests: read
+    uses: ./.github/workflows/spgp-retention.yml

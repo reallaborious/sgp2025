@@ -1,0 +1,82 @@
+name: SPGP APK retention
+on:
+  workflow_call:
+  workflow_run:
+    workflows: [SPGP Android debug]
+    types: [completed]
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  cleanup:
+    # Same-repo builds call this workflow after upload. Forks cannot get write
+    # access, so process those via workflow_run on the trusted default branch.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      # Metadata only. Never check out, download or execute PR content here.
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            const repo = context.repo;
+            const api = github.rest.actions;
+            const event = context.payload;
+            const forkRun = event.workflow_run;
+            const path = '.github/workflows/spgp-android.yml';
+            const number = forkRun
+              ? Number(/^SPGP PR ([1-9][0-9]*)$/.exec(forkRun.display_title)?.[1])
+              : event.number;
+            if (forkRun && (!number || forkRun.path !== path || forkRun.event !== 'pull_request')) return;
+            const pr = number && (await github.rest.pulls.get({...repo, pull_number: number})).data;
+            const source = pr ? pr.head.repo?.id : event.repository.id;
+            const branch = pr ? pr.head.ref : 'main';
+            const title = pr ? 'SPGP PR ' + number : 'SPGP main';
+            if (forkRun && (forkRun.head_repository?.id !== source || forkRun.head_branch !== branch)) return;
+            if (!pr && !['push', 'workflow_dispatch'].includes(context.eventName)) return;
+
+            const list = name => github.paginate(api.listArtifactsForRepo, {...repo, name, per_page: 100});
+            const files = await list('SPGP.apk');
+            const builds = [];
+            for (const file of files) {
+              const ref = file.workflow_run;
+              if (file.expired || file.name !== 'SPGP.apk' || !ref || ref.head_branch !== branch) continue;
+              if (source && ref.head_repository_id !== source) continue;
+              const {data: run} = await api.getWorkflowRun({...repo, run_id: ref.id});
+              if (run.path !== path || run.display_title !== title) continue;
+              if (pr ? run.event !== 'pull_request' : !['push', 'workflow_dispatch'].includes(run.event)) continue;
+              // The calling build is still running, but its checks and upload have passed.
+              builds.push({
+                id: file.id, order: run.run_number, complete: run.status === 'completed',
+                good: run.id === context.runId || run.conclusion === 'success'
+              });
+            }
+
+            // Use run order, not finish time. An old rerun must not evict a newer APK.
+            builds.sort((a,b) => b.order - a.order || b.id - a.id);
+            const keep = pr?.state === 'closed' ? null : builds.find(b => b.good);
+            if (!keep && pr?.state !== 'closed') {
+              if (!forkRun || forkRun.conclusion === 'success') core.setFailed('No verified APK found for ' + title);
+              return;
+            }
+            const remove = builds.filter(b => !keep || (b !== keep &&
+              (b.complete || b.order <= keep.order))).map(b => b.id);
+            // The only ZIP published before raw APK uploads was the first PR build.
+            if (number === 1 && event.repository.id === 1075990754) {
+              const old = (await list('SPGP')).find(a => a.id === 18092458464 &&
+                a.workflow_run?.id === 52399879893 && a.name === 'SPGP' && !a.expired);
+              if (old) remove.push(old.id);
+            }
+            core.info(title + ' - keeping ' + (keep?.id ?? 'none') + ', removing ' + remove.length);
+            for (const artifact_id of remove) {
+              try {
+                await api.deleteArtifact({...repo, artifact_id});
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
