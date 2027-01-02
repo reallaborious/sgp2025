@@ -1,6 +1,6 @@
 # SPGP for Android
 
-Native offline debug build for Android 8.0 and later. Use synthetic inputs.
+Native offline app for Android 8.0 and later. Use synthetic inputs during testing.
 The generator preserves the legacy MD5-based behavior of [dark](../spgp-dark.js)
 and [light](../spgp-white.js). The app requests no permissions.
 
@@ -56,10 +56,24 @@ and deletes only matching Android artifacts. Fork cleanup and the PR close
 handler require the retention workflow on the default branch. Neither
 checks out PR code nor downloads artifacts. No release is published.
 
+For a permanently signed APK, open [SPGP Android release](https://github.com/reallaborious/sgp2025/actions/workflows/spgp-android-release.yml)
+and run it on **main**. The workflow also builds the first signed APK on a
+push changing Android files or the release workflow on `feat/spgp-android`.
+Download **SPGP-release.apk** from the successful run. The job verifies the
+APK signature on Android 9 (API 28), alignment, package, label and permissions,
+and records the signing certificate fingerprint and APK checksum. Signing
+uses the repository Actions secrets only in the signing step. PR debug jobs
+use disposable keys. `bash android/build.sh release` builds the aligned,
+unsigned APK locally at `android/build/SPGP-unsigned.apk`.
+
+Uninstall the disposable-key debug build before installing the first signed
+release. Uninstalling deletes its local domain history and theme preference.
+For subsequent releases, keep the permanent signing key and increase
+`android:versionCode` so Android can install updates in place.
+
 ## Device checks
 
-Uninstall a previous build if its signing key differs. This deletes its
-local domain history and theme preference. Open the APK on a test device.
+Open the APK on a test device.
 Launch SPGP in airplane mode. Try a synthetic master and www.example.test.
 The result appears as soon as both fields contain text. It changes with
 each edit to the master, domain, optional secret, length or either checkbox.

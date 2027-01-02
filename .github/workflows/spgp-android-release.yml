@@ -1,0 +1,89 @@
+name: SPGP Android release
+
+on:
+  # Build the transition APK from the existing PR branch before it is merged.
+  push:
+    branches: [feat/spgp-android]
+    paths:
+      - '.github/workflows/spgp-android-release.yml'
+      - 'android/**'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'reallaborious/sgp2025' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/feat/spgp-android') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install SDK platforms and build tools
+        run: |
+          set -euo pipefail
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          fi
+          "$manager" 'platforms;android-26' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build aligned unsigned APK
+        run: bash android/build.sh release
+      - name: Sign release APK
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEYSTORE_BASE64:?Missing SIGNING_KEYSTORE_BASE64}"
+          : "${SIGNING_PASSWORD:?Missing SIGNING_PASSWORD}"
+          : "${SIGNING_KEY_PASSWORD:?Missing SIGNING_KEY_PASSWORD}"
+          : "${SIGNING_KEY_ALIAS:?Missing SIGNING_KEY_ALIAS}"
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/spgp-signing.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset SIGNING_KEYSTORE_BASE64
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$SIGNING_KEY_ALIAS" \
+            --ks-pass env:SIGNING_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD \
+            --v4-signing-enabled false --out android/build/SPGP-release.apk \
+            android/build/SPGP-unsigned.apk
+      - name: Verify release APK and Android 9 signature
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=android/build/SPGP-release.apk
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$tools/apksigner" verify --min-sdk-version 28 --max-sdk-version 28 "$apk"
+          permissions=$("$tools/aapt" dump permissions "$apk")
+          test "$permissions" = "package: app.spgp"
+          badging=$("$tools/aapt" dump badging "$apk")
+          printf '%s\n' "$badging"
+          grep -Fxq "application-label:'SPGP'" <<< "$badging"
+          grep -Fxq "sdkVersion:'26'" <<< "$badging"
+          if grep -q '^application-debuggable' <<< "$badging"; then
+            echo 'Release APK is debuggable' >&2
+            exit 1
+          fi
+          sha256sum "$apk" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload SPGP-release.apk
+        uses: actions/upload-artifact@v7
+        with:
+          path: android/build/SPGP-release.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
